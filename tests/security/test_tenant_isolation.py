@@ -112,6 +112,21 @@ async def test_runtime_login_is_restricted(pool):
                 await conn.execute("SELECT id FROM public.tenants")
 
 
+async def test_staff_database_role_has_no_direct_write_grants(pool):
+    """Check that the assumed database role has no table- or column-level write grants."""
+    async with pool.connection() as conn:
+        cursor = await conn.execute("""
+            SELECT count(*) FROM pg_catalog.pg_class c
+            JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p')
+              AND (
+                has_table_privilege('voxflow_app', c.oid, 'INSERT, UPDATE, DELETE, TRUNCATE')
+                OR has_any_column_privilege('voxflow_app', c.oid, 'INSERT, UPDATE')
+              )
+        """)
+        assert await cursor.fetchone() == (0,)
+
+
 async def test_rls_denies_reads_without_context(pool):
     """Return no visible tenants when the staff role has no verified IDs."""
     async with pool.connection() as conn, conn.transaction():

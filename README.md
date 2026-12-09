@@ -28,7 +28,9 @@ To verify with a real development user, start FastAPI and the frontend, sign in,
 
 ## Staff tenant reads
 
-Apply migration 13 before starting this version of the backend. Use a valid Clerk session Bearer token for `GET /api/v1/tenants/me` and `GET /api/v1/tenants/{tenant_id}`. The user needs an active internal profile, and tenant detail requires an active PostgreSQL membership. Discovery returns an empty collection for a user without memberships. Tenant detail returns the same 404 for missing, inactive and unauthorized tenants.
+Apply migration 13 to enable membership reads. Use a valid Clerk session Bearer token for `GET /api/v1/tenants/me` and `GET /api/v1/tenants/{tenant_id}`. The user needs an active internal profile, and tenant detail requires an active PostgreSQL membership. Discovery returns an empty collection for a user without memberships. Tenant detail returns the same 404 for missing, inactive and unauthorized tenants.
+
+Apply migration 14 to enable `POST /api/v1/tenants`. The route requires a verified Clerk Bearer token and an active internal profile. It accepts `name` and `slug`, then returns `201` with the tenant details and the `owner` role. The transaction creates the workspace, owner membership, default settings, inactive AI employee and audit entry together.
 
 ## Local Supabase
 

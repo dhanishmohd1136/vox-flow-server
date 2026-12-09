@@ -6,6 +6,8 @@ from fastapi import FastAPI, HTTPException, Request
 
 from app.api.auth import AuthError, auth_error_response
 from app.api.auth import router as auth_router
+from app.api.categories import router as categories_router
+from app.api.products import router as products_router
 from app.api.tenants import router as tenants_router
 from app.core.clerk import ClerkVerifier
 from app.core.config import Settings
@@ -34,6 +36,8 @@ app = FastAPI(title="VoxFlow AI", version="0.1.0", lifespan=lifespan)
 app.add_exception_handler(AuthError, auth_error_response)
 app.include_router(auth_router)
 app.include_router(tenants_router)
+app.include_router(categories_router)
+app.include_router(products_router)
 
 
 @app.get("/health", tags=["health"])

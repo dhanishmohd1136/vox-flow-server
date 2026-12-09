@@ -21,6 +21,7 @@ from app.api.authorization import (
     VerifiedClerkIdentity,
     authorize_tenant,
 )
+from app.db.connection import staff_transaction
 from app.main import app
 from app.schemas.tenants import MemberRole
 
@@ -127,21 +128,60 @@ async def test_tenant_detail_rejects_invalid_uuid(scenario):
 
 
 async def test_discovers_multiple_active_memberships(scenario):
-    """Return only the caller's active memberships in stable order."""
+    """Report the stored role for each active workspace and ignore client role claims."""
+    owner_tenant, staff_tenant, admin_tenant, *_ = scenario.tenants
+    await scenario.admin.execute(
+        "UPDATE public.tenant_memberships SET is_active = true WHERE tenant_id = %s AND user_id = %s",
+        (admin_tenant, scenario.actor),
+    )
+    expected = {str(owner_tenant): "owner", str(staff_tenant): "staff", str(admin_tenant): "admin"}
+
     response = await scenario.client.get(f"{TENANTS}/me")
     assert response.status_code == 200
     assert response.headers["cache-control"] == "no-store"
-    assert {item["tenant"]["id"]: item["role"] for item in response.json()["memberships"]} == {
-        str(scenario.tenants[0]): "owner",
-        str(scenario.tenants[1]): "staff",
-    }
-    tenant = scenario.tenants[1]
-    response = await scenario.client.get(f"{TENANTS}/{tenant}", params={"role": "owner"})
-    assert response.status_code == 200
-    assert response.json() == {
-        "tenant": {"id": str(tenant), "name": "Synthetic shop 1", "slug": f"test-{tenant}"},
-        "role": "staff",
-    }
+    memberships = response.json()["memberships"]
+    assert {item["tenant"]["id"]: item["role"] for item in memberships} == expected
+    assert [item["tenant"]["slug"] for item in memberships] == sorted(
+        item["tenant"]["slug"] for item in memberships
+    )
+
+    for membership in memberships:
+        tenant_id = membership["tenant"]["id"]
+        detail = await scenario.client.get(
+            f"{TENANTS}/{tenant_id}", params={"role": "owner"},
+            headers={"X-Role": "owner", "X-Workspace-Id": str(owner_tenant)},
+        )
+        assert detail.status_code == 200
+        assert detail.headers["cache-control"] == "no-store"
+        assert detail.json() == membership
+
+
+async def test_admin_only_reads_follow_each_tenants_role(scenario):
+    """Exercise PostgreSQL's admin-only policy for three roles on one staff account."""
+    owner_tenant, staff_tenant, admin_tenant, _, foreign_tenant = scenario.tenants
+    async with scenario.admin.transaction():
+        await scenario.admin.execute(
+            "UPDATE public.tenant_memberships SET is_active = true WHERE tenant_id = %s AND user_id = %s",
+            (admin_tenant, scenario.actor),
+        )
+        for tenant_id in (owner_tenant, staff_tenant, admin_tenant, foreign_tenant):
+            await scenario.admin.execute(
+                "INSERT INTO public.ai_employees (tenant_id, name, system_prompt, model_name) "
+                "VALUES (%s, 'Synthetic employee', 'Synthetic prompt', 'test-model')",
+                (tenant_id,),
+            )
+
+    pool = app.state.database_pool
+    for selected_tenant, visible in (
+        (owner_tenant, [(owner_tenant,)]),
+        (admin_tenant, [(admin_tenant,)]),
+        (staff_tenant, []),
+        (foreign_tenant, []),
+    ):
+        async with staff_transaction(pool, user_id=scenario.actor, tenant_id=selected_tenant) as connection:
+            # Leave the SQL unfiltered so row visibility depends entirely on PostgreSQL's policy.
+            cursor = await connection.execute("SELECT tenant_id FROM public.ai_employees")
+            assert await cursor.fetchall() == visible
 
 
 async def test_denied_tenants_are_indistinguishable(scenario):
