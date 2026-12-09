@@ -1,11 +1,7 @@
-from collections.abc import Awaitable, Callable
 from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Query, Request, Response
-from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
-from fastapi.routing import APIRoute
 
 from app.api.auth import AuthError
 from app.api.authorization import (
@@ -15,6 +11,7 @@ from app.api.authorization import (
     authorize_tenant,
     tenant_not_found,
 )
+from app.api.private_validation import PrivateValidationRoute
 from app.db import products
 from app.schemas.products import (
     ProductCreate,
@@ -25,32 +22,10 @@ from app.schemas.products import (
 )
 from app.schemas.tenants import MemberRole
 
-
-class ProductRoute(APIRoute):
-    """Keep validation failures private without echoing submitted product metadata."""
-
-    def get_route_handler(self) -> Callable[[Request], Awaitable[Response]]:
-        """Wrap FastAPI's handler and preserve field locations in validation errors."""
-        handle_request = super().get_route_handler()
-
-        async def handle_product_request(request: Request) -> Response:
-            """Return the normal response or a redacted 422 for an invalid request."""
-            try:
-                return await handle_request(request)
-            except RequestValidationError as error:
-                details = [
-                    {"loc": item["loc"], "msg": item["msg"], "type": item["type"]}
-                    for item in error.errors()
-                ]
-                return JSONResponse({"detail": details}, status_code=422, headers={"Cache-Control": "no-store"})
-
-        return handle_product_request
-
-
 router = APIRouter(
     prefix="/api/v1/tenants/{tenant_id}/products",
     tags=["products"],
-    route_class=ProductRoute,
+    route_class=PrivateValidationRoute,
     responses={
         401: {"description": "Invalid, missing or expired credentials"},
         403: {"description": "Account or membership lacks permission"},
