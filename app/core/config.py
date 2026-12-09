@@ -18,6 +18,8 @@ class Settings(BaseSettings):
         clerk_authorized_parties (tuple[str, ...]): Exact allowed frontend origins.
         clerk_audience (str | None): Expected audience of Clerk session tokens.
         clerk_secret_key (SecretStr | None): Server credential for the Clerk API.
+        guest_trusted_origins: Exact storefront origins allowed to send guest writes.
+        guest_allow_insecure_local: Opt in to HTTP cookies on a loopback API URL.
     """
 
     supabase_url: str | None = None
@@ -29,6 +31,27 @@ class Settings(BaseSettings):
     clerk_authorized_parties: tuple[str, ...] = ()
     clerk_audience: str | None = None
     clerk_secret_key: SecretStr | None = None
+    guest_trusted_origins: tuple[str, ...] = ()
+    guest_allow_insecure_local: bool = False
+
+    @field_validator("guest_trusted_origins")
+    @classmethod
+    def validate_guest_origins(cls, values: tuple[str, ...]) -> tuple[str, ...]:
+        """Allow only explicitly listed HTTPS or loopback HTTP origins.
+
+        Args:
+            values: Storefront origins from the environment.
+
+        Returns:
+            The validated origins.
+
+        Raises:
+            ValueError: An origin has an unsafe scheme or is not an exact origin.
+        """
+        try:
+            return cls.validate_clerk_origins(values)
+        except ValueError:
+            raise ValueError("Guest trusted origins must be exact HTTPS or loopback HTTP origins") from None
 
     @field_validator("clerk_issuer", "clerk_jwks_url")
     @classmethod
