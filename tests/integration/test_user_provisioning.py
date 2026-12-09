@@ -19,7 +19,9 @@ pytestmark = [pytest.mark.integration, pytest.mark.security]
 
 
 def test_missing_and_invalid_tokens_do_not_reach_clerk(client, monkeypatch):
+    """Reject invalid credentials before requesting a Clerk profile."""
     async def unexpected(*args):
+        """Fail the test if execution reaches this mocked operation."""
         pytest.fail("Unauthenticated request reached Clerk")
 
     monkeypatch.setattr(auth, "fetch_clerk_profile", unexpected)
@@ -31,9 +33,11 @@ def test_missing_and_invalid_tokens_do_not_reach_clerk(client, monkeypatch):
 
 @pytest.fixture
 async def authorized_client(monkeypatch):
+    """Start an API client with a fresh synthetic Clerk identity."""
     subject = f"user_{uuid4().hex}"
 
     def verified_identity():
+        """Return the fixture's verified Clerk identity."""
         return auth.ClerkIdentity(clerk_user_id=subject)
 
     monkeypatch.setitem(app.dependency_overrides, auth.require_clerk_identity, verified_identity)
@@ -46,6 +50,7 @@ async def authorized_client(monkeypatch):
 
 @pytest.fixture
 async def audit_user(authorized_client):
+    """Open a local fixture connection and remove the synthetic account on exit."""
     _, subject = authorized_client
     dsn = os.environ.get("VOXFLOW_TEST_ADMIN_DATABASE_URL")
     if not dsn:
@@ -62,12 +67,15 @@ async def audit_user(authorized_client):
 
 @pytest.mark.parametrize("failure,status", [(ClerkProfileUnavailable, 503), (ClerkProfileRejected, 403)])
 async def test_clerk_failure_is_redacted(authorized_client, monkeypatch, failure, status):
+    """Map Clerk errors to safe HTTP responses before provisioning."""
     client, _ = authorized_client
 
     async def fetch_profile(*args):
+        """Stand in for the external Clerk profile lookup in this test."""
         raise failure("sensitive upstream details")
 
     async def unexpected(*args):
+        """Fail the test if execution reaches this mocked operation."""
         pytest.fail("Rejected profile reached PostgreSQL")
 
     monkeypatch.setattr(auth, "fetch_clerk_profile", fetch_profile)
@@ -81,23 +89,36 @@ async def test_clerk_failure_is_redacted(authorized_client, monkeypatch, failure
 async def test_concurrent_sync_preserves_identity_and_never_grants_membership(
     authorized_client, audit_user, monkeypatch,
 ):
+    """Keep one internal account across concurrent syncs and reject disabled accounts."""
     client, subject = authorized_client
     profile = ClerkProfile("verified@example.invalid", "Verified User")
 
     async def fetch_profile(clerk_user_id, secret):
+        """Stand in for the external Clerk profile lookup in this test."""
         assert clerk_user_id == subject
         return profile
 
     monkeypatch.setattr(auth, "fetch_clerk_profile", fetch_profile)
-    requests = await asyncio.gather(*(client.post("/auth/sync", json={
-        "clerk_user_id": "user_other", "email": "untrusted@example.invalid", "role": "owner",
-    }) for _ in range(5)))
-    assert all(response.status_code == 200 for response in requests)
-    user_id = requests[0].json()["user_id"]
-    assert all(response.json() == {"user_id": user_id, "clerk_user_id": subject} for response in requests)
-    assert requests[0].headers["cache-control"] == "no-store"
+    # Client-supplied identity, email and role must have no effect on the sync.
+    untrusted_body = {
+        "clerk_user_id": "user_other",
+        "email": "untrusted@example.invalid",
+        "role": "owner",
+    }
+    sync_requests = []
+    for _ in range(5):
+        sync_requests.append(client.post("/auth/sync", json=untrusted_body))
+
+    responses = await asyncio.gather(*sync_requests)
+    assert responses[0].status_code == 200
+    user_id = responses[0].json()["user_id"]
+    for response in responses:
+        assert response.status_code == 200
+        assert response.json() == {"user_id": user_id, "clerk_user_id": subject}
+    assert responses[0].headers["cache-control"] == "no-store"
 
     async def rows():
+        """Read the synthetic user's stored profile and status for assertions."""
         cursor = await audit_user.execute(
             "SELECT id::text, email, full_name, is_active, updated_at FROM public.users WHERE clerk_user_id = %s",
             (subject,),
@@ -124,6 +145,7 @@ async def test_concurrent_sync_preserves_identity_and_never_grants_membership(
 
 
 async def test_function_permissions_and_no_direct_writes(authorized_client):
+    """Verify the provisioning function grants and deny direct runtime writes."""
     _, subject = authorized_client
     async with app.state.database_pool.connection() as conn:
         acl = await conn.execute("""

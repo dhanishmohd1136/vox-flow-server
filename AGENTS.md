@@ -2,8 +2,29 @@
 
 Inherit repository AGENTS.md. Scope: `server/`. Use Python, FastAPI, Pydantic, LangGraph, OpenAI API, Supabase PostgreSQL/pgvector, Tigris, Redis/Celery, LangSmith and Ragas. Use Python 3.12 with uv and Supabase CLI SQL migrations.
 
+## Beginner-to-Intermediate Readable Coding Standards
+
+- Write code for a reader who knows language fundamentals, basic object-oriented programming, exceptions, type hints, SQL joins, and the project's framework basics.
+- Use descriptive names, small functions, explicit conditionals and ordinary loops when they make the flow easier to read. Introduce abstractions only when they solve a concrete problem.
+- Write meaningful Google-style docstrings for application-defined Python functions, methods and classes. Explain purpose, inputs, results and relevant exceptions. Add JSDoc to important TypeScript functions and components.
+- Put helpful comments beside important decisions. Explain necessary advanced concepts, especially where they enforce security or correctness.
+- Preserve existing behavior, contracts and security controls during readability changes.
+- In the change report, list new and modified functions and explain what each important function does.
+- Explain framework dependencies, database roles and transaction scope where they are used. Keep SQL parameterized and use separate steps for identity, permissions and data access.
+
 ## Python environment
 Use uv exclusively. Use Python 3.12 subject to dependency compatibility. Track `pyproject.toml`, `uv.lock` and `.python-version` and keep `.venv/` and secrets out of Git. Use `uv add` and `uv remove` to manage runtime dependencies, `uv add --dev` for development-only tools, and `uv run` to execute Python and tools. Use `uv sync --locked` for reproducible CI, Docker and deployment installs. Exclude development dependencies from production with `--no-dev`. Do not use Poetry, Pipenv or Conda or add a separate `requirements.txt` unless an external integration explicitly requires that file.
+
+## Simple and Readable Backend Coding Standards
+
+Apply these standards to all backend development.
+
+- Write beginner-to-intermediate Python with descriptive variable and function names. Prefer explicit steps, ordinary loops and clear conditions. Prioritize readability over brevity.
+- Keep the architecture as simple as reasonably possible. Use advanced patterns only when they solve a concrete problem, and explain the necessary ones where they are used.
+- Add meaningful Google-style docstrings to every application-defined function, async function, method and class. Include relevant parameters, return values or yielded values, exceptions and class attributes.
+- Explain difficult logic and security decisions in comments where they matter. Preserve security, correctness and existing functionality during simplification.
+- Report newly created and modified functions and explain their responsibilities.
+- Use relevant skills and authorized subagents when they help the task.
 
 ## Module boundaries
 Suggested `app/`: `api/` (routes/dependencies), `core/` (config/security), `db/` (models/repositories/migrations), `schemas/`, `services/` (business logic), `agents/` (supervisor/state/workflows/tools), `rag/`, `workers/`, `observability/`, `main.py`. Keep route handlers thin, business logic independent of LLMs, and DB access behind repositories/services. Avoid blocking I/O in async handlers. Separate worker processes from API runtime.

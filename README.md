@@ -1,6 +1,6 @@
 # VoxFlow AI backend
 
-This independent repository contains the FastAPI service scaffold and twelve Supabase SQL migrations. The migrations have been verified on the local `voxflow-ai` stack and establish 21 application tables, a read-only staff RLS baseline, a restricted runtime login and scoped Clerk user provisioning. LangGraph workflows and the Celery worker are planned. The primary branch is `main`.
+This independent repository contains the FastAPI service scaffold and thirteen Supabase SQL migrations. The migrations have been verified on the local `voxflow-ai` stack and establish 21 application tables, a read-only staff RLS baseline, a restricted runtime login scoped Clerk user provisioning, and restricted staff tenant reads. LangGraph workflows and the Celery worker are planned. The primary branch is `main`.
 
 The storefront, guest chat and staff dashboard live in the [VoxFlow AI frontend repository](https://github.com/dhanishmohd1136/voxflow-ai-client.git), also on `main`. In the shared local workspace, this checkout is `server/`, the frontend is `client/`, and the API contracts and project decisions are in the parent `docs/` directory. Codex specialist configurations are in the parent `.codex/` directory.
 
@@ -26,6 +26,10 @@ For `POST /auth/sync`, apply migrations 11 and 12 and set the same Clerk develop
 
 To verify with a real development user, start FastAPI and the frontend, sign in, and open `/dashboard`. Once the account status is ready, verify in local Supabase Studio that the corresponding `public.users` row exists. Reload the dashboard and confirm the row count and internal UUID are unchanged. Check that no `tenant_memberships` row was created. Keep session tokens and profile data out of shared output.
 
+## Staff tenant reads
+
+Apply migration 13 before starting this version of the backend. Use a valid Clerk session Bearer token for `GET /api/v1/tenants/me` and `GET /api/v1/tenants/{tenant_id}`. The user needs an active internal profile, and tenant detail requires an active PostgreSQL membership. Discovery returns an empty collection for a user without memberships. Tenant detail returns the same 404 for missing, inactive and unauthorized tenants.
+
 ## Local Supabase
 
 Run `npx supabase start` from this checkout to start the dedicated `voxflow-ai` stack. Its API is on `127.0.0.1:56321`, direct PostgreSQL is on port `56322`, and Studio is at `http://127.0.0.1:56323`. Use the local API URL, local API keys and a `voxflow_backend` PostgreSQL connection string in `.env`. See `.env.example` and keep credentials out of Git and shared output.
@@ -47,3 +51,11 @@ Run `uv run --locked pytest` for the backend suite. For the live cross-tenant te
 Use `uv add` and `uv remove` for dependency changes, `uv add --dev` for development-only tools, and `uv run` for Python and development commands. Keep `pyproject.toml`, `uv.lock` and `.python-version` under version control. Keep `.venv/` and secrets local. Future backend Docker and GitHub Actions jobs will use `uv sync --locked`. Do not use Poetry, Pipenv or Conda, or maintain a separate `requirements.txt` unless an external integration explicitly requires it.
 
 Backend commits and CI/CD belong to this repository. The pipeline is planned.
+
+## Reading the backend code
+
+1. Start with [app/main.py](app/main.py). It wires the routers and keeps one Clerk verifier and database pool alive across requests. The health routes show how the application uses the pool.
+2. Read [app/api/auth.py](app/api/auth.py) alongside [app/core/clerk.py](app/core/clerk.py). Follow a bearer token from FastAPI's dependency through signature verification to the verified Clerk user ID.
+3. Follow `POST /auth/sync` into [app/core/clerk_profile.py](app/core/clerk_profile.py) and [app/db/users.py](app/db/users.py). The API uses Clerk's verified primary email and gives PostgreSQL the verified profile through its restricted provisioning function.
+4. Read [app/api/tenants.py](app/api/tenants.py), then [app/api/authorization.py](app/api/authorization.py) and [app/db/tenant_authorization.py](app/db/tenant_authorization.py). The detail route checks the active account and stored membership within one read-only transaction. Once the role is allowed, it sets the tenant scope and reads through row-level security.
+5. Read [app/db/connection.py](app/db/connection.py) for the restricted connection pool and transaction-local settings. The [tenant authorization](tests/integration/test_tenant_authorization.py) and [pool isolation](tests/security/test_tenant_isolation.py) tests show how the role and IDs clear on commit and rollback.

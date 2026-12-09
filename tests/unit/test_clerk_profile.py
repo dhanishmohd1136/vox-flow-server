@@ -15,16 +15,20 @@ FAKE_SECRET = "synthetic-api-credential"
 
 @pytest.fixture
 def clerk_response(monkeypatch):
+    """Provide a mocked Clerk transport and record its HTTP requests."""
     native_client = httpx.AsyncClient
 
     def patch_transport(handler):
+        """Install the supplied Clerk response handler and return the request log."""
         seen = []
 
         def handle(request):
+            """Record the outgoing request before calling the test handler."""
             seen.append(request)
             return handler(request)
 
         def mock_client(**kwargs):
+            """Build an HTTP client that uses the mock transport."""
             return native_client(transport=httpx.MockTransport(handle), **kwargs)
 
         monkeypatch.setattr(httpx, "AsyncClient", mock_client)
@@ -35,6 +39,7 @@ def clerk_response(monkeypatch):
 
 @pytest.fixture
 def profile():
+    """Provide a Clerk profile with verified primary and secondary email addresses."""
     return {
         "id": SUBJECT,
         "first_name": " Ada ",
@@ -57,6 +62,7 @@ def profile():
 
 @pytest.mark.asyncio
 async def test_clerk_profile_uses_trusted_endpoint_and_verified_primary_email(clerk_response, profile):
+    """Use Clerk's trusted endpoint and select the verified primary email."""
     requests = clerk_response(lambda request: httpx.Response(200, json=profile))
 
     assert await fetch_clerk_profile(SUBJECT, SecretStr(FAKE_SECRET)) == ClerkProfile(
@@ -72,6 +78,7 @@ async def test_clerk_profile_uses_trusted_endpoint_and_verified_primary_email(cl
 @pytest.mark.asyncio
 @pytest.mark.parametrize("status", [401, 429, 500, 302])
 async def test_clerk_profile_hides_failed_upstream_response(clerk_response, status):
+    """Redact upstream failures and avoid following redirects."""
     requests = clerk_response(
         lambda request: httpx.Response(
             status,
@@ -90,7 +97,9 @@ async def test_clerk_profile_hides_failed_upstream_response(clerk_response, stat
 
 @pytest.mark.asyncio
 async def test_clerk_profile_timeout_does_not_disclose_details(clerk_response):
+    """Hide private provider details when a profile request times out."""
     def timeout(request):
+        """Simulate a Clerk read timeout with a sensitive error message."""
         raise httpx.ReadTimeout(FAKE_SECRET)
 
     clerk_response(timeout)
@@ -106,6 +115,7 @@ async def test_clerk_profile_timeout_does_not_disclose_details(clerk_response):
 async def test_clerk_profile_rejects_unverified_primary_even_with_verified_secondary(
     clerk_response, profile, verification
 ):
+    """Reject an unverified primary email even when a secondary email is verified."""
     profile["email_addresses"][1]["verification"] = verification
     clerk_response(lambda request: httpx.Response(200, json=profile))
 
@@ -116,6 +126,7 @@ async def test_clerk_profile_rejects_unverified_primary_even_with_verified_secon
 @pytest.mark.asyncio
 @pytest.mark.parametrize("primary", [None, "missing"])
 async def test_clerk_profile_rejects_missing_primary(clerk_response, profile, primary):
+    """Reject profiles with a missing primary email reference."""
     profile["primary_email_address_id"] = primary
     clerk_response(lambda request: httpx.Response(200, json=profile))
 
@@ -125,6 +136,7 @@ async def test_clerk_profile_rejects_missing_primary(clerk_response, profile, pr
 
 @pytest.mark.asyncio
 async def test_clerk_profile_rejects_mismatched_identity(clerk_response, profile):
+    """Reject a profile whose Clerk ID differs from the signed session subject."""
     profile["id"] = "user_other"
     clerk_response(lambda request: httpx.Response(200, json=profile))
 
@@ -134,6 +146,7 @@ async def test_clerk_profile_rejects_mismatched_identity(clerk_response, profile
 
 @pytest.mark.asyncio
 async def test_clerk_profile_shortens_names_to_fit_user_schema(clerk_response, profile):
+    """Limit the display name to the database column's length."""
     profile["last_name"] = "a" * 150
     clerk_response(lambda request: httpx.Response(200, json=profile))
 
@@ -144,6 +157,7 @@ async def test_clerk_profile_shortens_names_to_fit_user_schema(clerk_response, p
 
 @pytest.mark.asyncio
 async def test_clerk_profile_does_not_contact_provider_without_valid_configuration(clerk_response):
+    """Reject unusable IDs and missing credentials before making an HTTP request."""
     requests = clerk_response(lambda request: pytest.fail("Unexpected provider request"))
 
     with pytest.raises(ClerkProfileUnavailable):

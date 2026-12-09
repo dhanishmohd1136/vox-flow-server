@@ -3,6 +3,7 @@ from io import BytesIO
 from time import time
 from urllib.error import URLError
 from urllib.request import OpenerDirector
+from uuid import uuid4
 
 import jwt
 import pytest
@@ -16,6 +17,7 @@ ORIGIN = "http://localhost:3000"
 
 @pytest.fixture
 def clerk(monkeypatch, client):
+    """Install synthetic signing keys and configure the API to verify them."""
     settings = {
         "clerk_issuer": ISSUER,
         "clerk_jwks_url": ISSUER + "/.well-known/jwks.json",
@@ -33,6 +35,7 @@ def clerk(monkeypatch, client):
     calls = []
 
     def open_jwks(self, request, **kwargs):
+        """Return the fixture key set and record requests to its trusted endpoint."""
         calls.append(request.full_url)
         assert request.full_url == settings["clerk_jwks_url"]
         return BytesIO(json.dumps(jwks).encode())
@@ -42,6 +45,7 @@ def clerk(monkeypatch, client):
 
 
 def token(key, kid="first", **overrides):
+    """Sign a fixture session token with optional claim overrides."""
     now = int(time())
     claims = {
         "iss": ISSUER, "azp": ORIGIN, "sub": "user_synthetic", "sid": "sess_synthetic",
@@ -52,10 +56,12 @@ def token(key, kid="first", **overrides):
 
 
 def auth_me(client, bearer_token):
+    """Call the identity route with the supplied bearer token."""
     return client.get("/auth/me", headers={"Authorization": f"Bearer {bearer_token}"})
 
 
 def test_identity_and_signing_key_cache(clerk):
+    """Verify a valid session and confirm a repeated request reuses the key set."""
     client, _, key, _, calls = clerk
     for _ in range(2):
         response = auth_me(client, token(key))
@@ -71,6 +77,7 @@ def test_identity_and_signing_key_cache(clerk):
     {"exp": None}, {"aud": "unexpected"},
 ])
 def test_invalid_claims(clerk, overrides):
+    """Reject tokens with invalid required claims."""
     client, _, key, _, _ = clerk
     response = auth_me(client, token(key, **overrides))
     assert response.status_code == 401
@@ -78,6 +85,7 @@ def test_invalid_claims(clerk, overrides):
 
 
 def test_configured_audience(clerk):
+    """Require the expected audience when the API configures one."""
     client, verifier, key, _, _ = clerk
     verifier.audience = "voxflow-api"
     assert auth_me(client, token(key, aud="voxflow-api")).status_code == 200
@@ -86,6 +94,7 @@ def test_configured_audience(clerk):
 
 
 def test_missing_malformed_and_expired_tokens(clerk):
+    """Return a bearer challenge for missing, malformed or expired tokens."""
     client, _, key, _, _ = clerk
     assert client.get("/auth/me").status_code == 401
     assert client.get("/auth/me", headers={"Authorization": "Basic test"}).status_code == 401
@@ -98,6 +107,7 @@ def test_missing_malformed_and_expired_tokens(clerk):
 
 
 def test_rejects_invalid_signature_and_algorithm(clerk):
+    """Reject tokens signed with an untrusted key or algorithm."""
     client, _, _, _, _ = clerk
     other = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     assert auth_me(client, token(other)).status_code == 401
@@ -106,6 +116,7 @@ def test_rejects_invalid_signature_and_algorithm(clerk):
 
 
 def test_unknown_key_refresh_and_cooldown(clerk, monkeypatch):
+    """Verify key rotation and the refresh cooldown for unknown key IDs."""
     client, verifier, key, jwks, calls = clerk
     assert auth_me(client, token(key)).status_code == 200
     for _ in range(2):
@@ -121,9 +132,11 @@ def test_unknown_key_refresh_and_cooldown(clerk, monkeypatch):
 
 
 def test_jwks_outage_is_redacted(clerk, monkeypatch):
+    """Map a key provider outage to a redacted HTTP 503."""
     client, _, key, _, _ = clerk
 
     def unreachable(*args, **kwargs):
+        """Raise a synthetic network failure containing details to redact."""
         raise URLError("private upstream diagnostics")
 
     monkeypatch.setattr(OpenerDirector, "open", unreachable)
@@ -131,3 +144,14 @@ def test_jwks_outage_is_redacted(clerk, monkeypatch):
     assert response.status_code == 503
     assert response.json()["code"] == "SERVICE_UNAVAILABLE"
     assert "private upstream diagnostics" not in response.text
+
+
+@pytest.mark.integration
+def test_signed_session_reaches_internal_user_gate(clerk):
+    """Send a signed token through the real verifier to the internal user check."""
+    client, _, key, _, calls = clerk
+    signed = token(key, sub=f"user_test_{uuid4().hex}")
+    response = client.get("/api/v1/tenants/me", headers={"Authorization": f"Bearer {signed}"})
+    assert response.status_code == 403
+    assert response.json()["code"] == "PERMISSION_DENIED"
+    assert len(calls) == 1
