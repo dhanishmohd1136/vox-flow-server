@@ -103,6 +103,18 @@ def require_guest_csrf(request: Request) -> None:
         AuthError: Origin or session-bound proof is invalid.
     """
     require_guest_origin(request)
+    require_guest_cookie_proof(request)
+
+
+def require_guest_cookie_proof(request: Request) -> None:
+    """Check that the supplied proof matches the request's HttpOnly cookie.
+
+    Args:
+        request: Request carrying the guest cookie and expected session proof.
+
+    Raises:
+        AuthError: The proof is missing, malformed, or for a different session.
+    """
     token = cookie_token(request)
     proofs = request.headers.getlist("x-csrf-token")
     if (
