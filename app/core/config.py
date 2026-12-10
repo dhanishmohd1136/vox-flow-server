@@ -1,7 +1,7 @@
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from pydantic import SecretStr, field_validator
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -20,6 +20,13 @@ class Settings(BaseSettings):
         clerk_secret_key (SecretStr | None): Server credential for the Clerk API.
         guest_trusted_origins: Exact storefront origins allowed to send guest writes.
         guest_allow_insecure_local: Opt in to HTTP cookies on a loopback API URL.
+        order_quote_key: Independent Fernet key used to secure guest order quotes.
+        aws_access_key_id: Tigris access key ID.
+        aws_secret_access_key: Tigris private signing key.
+        aws_endpoint_url_s3: HTTPS Tigris S3 service origin.
+        aws_region: S3 signing region for Tigris.
+        tigris_bucket: Private bucket dedicated to uploaded documents.
+        document_upload_max_bytes: Maximum bytes per original document.
     """
 
     supabase_url: str | None = None
@@ -33,6 +40,33 @@ class Settings(BaseSettings):
     clerk_secret_key: SecretStr | None = None
     guest_trusted_origins: tuple[str, ...] = ()
     guest_allow_insecure_local: bool = False
+    order_quote_key: SecretStr | None = None
+    aws_access_key_id: SecretStr | None = None
+    aws_secret_access_key: SecretStr | None = None
+    aws_endpoint_url_s3: str = "https://t3.storage.dev"
+    aws_region: str = "auto"
+    tigris_bucket: str | None = None
+    document_upload_max_bytes: int = Field(default=10 * 1024 * 1024, ge=1, le=50 * 1024 * 1024)
+
+    @field_validator("aws_endpoint_url_s3")
+    @classmethod
+    def validate_tigris_endpoint(cls, value: str) -> str:
+        """Require a secure S3 origin so signing credentials travel over HTTPS.
+
+        Args:
+            value: Server-configured Tigris S3 endpoint.
+
+        Returns:
+            The HTTPS service origin.
+
+        Raises:
+            ValueError: The URL uses an unsafe scheme or includes extra components.
+        """
+        endpoint = urlsplit(value)
+        origin = f"https://{endpoint.netloc}"
+        if not endpoint.hostname or endpoint.username is not None or value.rstrip("/") != origin:
+            raise ValueError("The Tigris S3 endpoint must be an HTTPS origin")
+        return origin
 
     @field_validator("guest_trusted_origins")
     @classmethod
